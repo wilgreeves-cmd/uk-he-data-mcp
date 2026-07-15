@@ -40,6 +40,8 @@ anything else you discuss with it.
   compares like with like.*
 - "Compare Sheffield and Sheffield Hallam for Computing" — *side by side,
   each judged against its own benchmark rather than raw score vs raw score.*
+- "Do mature students complete their degrees at Birmingham?" — *B3 outcomes
+  split by age on commencement, against the OfS regulatory threshold.*
 - "Show me assessment-and-feedback scores for nursing at a small provider" —
   *often returns nothing, and says why: cuts under 10 respondents are
   suppressed by the OfS, which is an answer, not an error.*
@@ -57,18 +59,18 @@ cannot answer, so the model declines honestly instead of inferring.
 | `search_providers` | Name, nickname or fragment → official name + UKPRN ("UCL" and "Sheffield Uni" both work) |
 | `nss_scores` | NSS positivity vs OfS benchmark and UK sector average, filterable by subject (CAH), question/theme, population, mode and level |
 | `compare_providers` | Two or more providers side by side, each judged against its own benchmark |
+| `b3_outcomes` | Continuation, completion and progression rates vs OfS benchmarks and regulatory thresholds, by subject or demographic split |
 
 Plus a `data://dictionary` resource describing every table, its grain, and
 what is deliberately absent.
 
 ## Roadmap
 
-1. **OfS B3 student outcomes** — continuation, completion, progression.
-2. **DfE LEO graduate earnings** — lower-quartile/median/upper-quartile at 1, 3
+1. **DfE LEO graduate earnings** — lower-quartile/median/upper-quartile at 1, 3
    and 5 years after graduation, by subject.
-3. **Discover Uni course catalogue** — the full course census, crawled from
+2. **Discover Uni course catalogue** — the full course census, crawled from
    the public sitemap.
-4. A capped, read-only `run_sql` tool for questions the fixed tools don't
+3. A capped, read-only `run_sql` tool for questions the fixed tools don't
    cover.
 
 ## Data sources and licences
@@ -76,6 +78,7 @@ what is deliberately absent.
 | Source | Publisher | Licence |
 |---|---|---|
 | National Student Survey 2026 | Office for Students | [OGL v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/) |
+| Student outcomes (B3) Feb 2026 | Office for Students | OGL v3.0 |
 
 Contains public sector information licensed under the Open Government Licence
 v3.0. This project is not affiliated with or endorsed by the Office for

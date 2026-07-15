@@ -77,6 +77,38 @@ def db(tmp_path, monkeypatch):
         SELECT DISTINCT UKPRN AS ukprn, PROVIDER_NAME AS provider_name
         FROM nss WHERE UKPRN != 'UK' ORDER BY provider_name
     """)
+    con.execute("CREATE TABLE cah (cah_code VARCHAR, cah_name VARCHAR)")
+    con.execute("INSERT INTO cah VALUES ('CAH16-01', 'Law')")
+
+    b3_ddl = """
+        UKPRN VARCHAR, POPULATION_TYPE VARCHAR, INDICATOR_NAME VARCHAR,
+        MODE VARCHAR, LEVEL VARCHAR, SPLIT_IND_TYPE VARCHAR,
+        SPLIT_IND VARCHAR, YEAR VARCHAR, SUPP_REASON VARCHAR,
+        INDICATOR_VALUE DOUBLE, DENOMINATOR DOUBLE, RESPONSE_RATE DOUBLE,
+        NUMERIC_THRESHOLD DOUBLE, BENCHMARK_VALUE DOUBLE, DIFFERENCE DOUBLE,
+        BELOW_BENCH DOUBLE, ABOVE_BENCH DOUBLE, data_release VARCHAR
+    """
+    con.execute(f"CREATE TABLE b3 ({b3_ddl})")
+
+    def b3_row(indicator, split_type, split_ind, value, supp=""):
+        return (
+            UNI[0], "TaughtOrRegistered_(TorR)", indicator, "Full-time",
+            "FirstDegree", split_type, split_ind, "2019-2022", supp,
+            value, 1000.0, None, 80.0, 90.0,
+            None if value is None else value - 90.0,
+            0.0, 100.0, "test-release",
+        )
+
+    b3_rows = [
+        b3_row("Continuation", "Overall", "Overall indicator", 94.0),
+        b3_row("Completion", "Overall", "Overall indicator", 92.0),
+        b3_row("Progression", "Overall", "Overall indicator", 78.0),
+        b3_row("Continuation", "SubjectOfStudy", "CAH16-01", 95.5),
+        b3_row("Continuation", "SubjectOfStudy", "CAH02-01", None, supp="[low]"),
+        b3_row("Continuation", "AgeOnCommencement", "Age31andOver", 85.0),
+    ]
+    ph = ", ".join("?" for _ in b3_rows[0])
+    con.executemany(f"INSERT INTO b3 VALUES ({ph})", b3_rows)
     con.close()
     monkeypatch.setattr(server, "DB_PATH", path)
     return path

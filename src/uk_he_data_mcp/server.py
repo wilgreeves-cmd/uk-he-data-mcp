@@ -348,6 +348,127 @@ def compare_providers(
     }
 
 
+@mcp.tool()
+def b3_outcomes(
+    ukprn: int,
+    indicator: str | None = None,
+    subject: str | None = None,
+    split_type: str | None = None,
+    split_value: str | None = None,
+    mode: str = "Full-time",
+    level: str = "FirstDegree",
+) -> dict | str:
+    """Student outcomes (OfS B3 indicators) for one provider.
+
+    Three indicators, each a percentage of students:
+      - Continuation: still in higher education (or qualified) about a year
+        after starting.
+      - Completion: qualified or still studying four years after starting.
+      - Progression: in managerial/professional employment or further study
+        15 months after graduating.
+
+    Each row carries the OfS benchmark (expected value given the provider's
+    student and course mix), the regulatory minimum threshold the OfS
+    enforces (condition B3), and the number of students behind the figure.
+    Quote outcomes against the benchmark, not just the raw percentage. Years
+    are pooled windows (e.g. "2019-2022") — the latest available per
+    indicator is returned.
+
+    Args:
+        ukprn: Provider id from search_providers.
+        indicator: Optional filter — "Continuation", "Completion" or
+            "Progression" (partial match). Omit for all three.
+        subject: Optional subject filter by CAH name ("Law") or code
+            ("CAH16-01"). Omit for whole-provider figures.
+        split_type: Optional demographic split instead of subject — e.g.
+            "Sex", "Ethnicity", "AgeOnCommencement", "Disability",
+            "DeprivationQuintile". Use with or without split_value.
+        split_value: Optional value within the split, e.g. "Female",
+            "Mature". Partial match.
+        mode: "Full-time" (default), "Part-time" or "Apprenticeship".
+        level: "FirstDegree" (default), "AllUndergraduates",
+            "OtherUndergraduate", "PostgraduateTaughtMasters",
+            "PostgraduateResearch", "PGCE" and others.
+
+    A NULL value with a supp_reason (e.g. "[low]") means the OfS suppressed
+    that figure, usually for small numbers — report the suppression, don't
+    estimate. This dataset has no application volumes, entry grades or
+    satisfaction scores (NSS tools cover satisfaction).
+    """
+    con = _connect()
+    if con is None:
+        return NO_DB_MESSAGE
+    try:
+        conditions = [
+            "b.UKPRN = ?",
+            "b.POPULATION_TYPE LIKE 'TaughtOrRegistered%'",
+            "b.MODE = ?",
+            "b.LEVEL = ?",
+        ]
+        params: list = [str(ukprn), mode, level]
+        if subject:
+            conditions.append("b.SPLIT_IND_TYPE = 'SubjectOfStudy'")
+            conditions.append("(c.cah_name ILIKE '%' || ? || '%' OR b.SPLIT_IND ILIKE '%' || ? || '%')")
+            params += [subject, subject]
+        elif split_type:
+            conditions.append("b.SPLIT_IND_TYPE ILIKE ?")
+            params.append(split_type)
+            if split_value:
+                conditions.append("b.SPLIT_IND ILIKE '%' || ? || '%'")
+                params.append(split_value)
+        else:
+            conditions.append("b.SPLIT_IND_TYPE = 'Overall'")
+        if indicator:
+            conditions.append("b.INDICATOR_NAME ILIKE '%' || ? || '%'")
+            params.append(indicator)
+
+        result = con.execute(
+            f"""
+            SELECT
+                p.provider_name AS provider,
+                b.INDICATOR_NAME AS indicator,
+                b.YEAR AS years,
+                CASE WHEN b.SPLIT_IND_TYPE IN ('Overall', 'SubjectOfStudy')
+                     THEN coalesce(c.cah_name, nullif(b.SPLIT_IND, 'Overall indicator'))
+                     ELSE b.SPLIT_IND_TYPE || ': ' || b.SPLIT_IND
+                END AS split,
+                b.INDICATOR_VALUE AS value_pct,
+                b.BENCHMARK_VALUE AS benchmark_pct,
+                b.DIFFERENCE AS difference,
+                b.NUMERIC_THRESHOLD AS ofs_minimum_threshold_pct,
+                b.DENOMINATOR AS students,
+                b.SUPP_REASON AS supp_reason,
+                b.data_release
+            FROM b3 b
+            LEFT JOIN provider p ON b.UKPRN = p.ukprn
+            LEFT JOIN cah c ON b.SPLIT_IND = c.cah_code
+            WHERE {" AND ".join(conditions)}
+            ORDER BY indicator, split NULLS FIRST, years DESC
+            LIMIT {ROW_LIMIT}
+            """,
+            params,
+        )
+        rows = _rows(result)
+    finally:
+        con.close()
+    if not rows:
+        return (
+            "No B3 rows for that combination. Either the provider has no "
+            "published data on this cut, or the mode/level names don't match "
+            "— they are exact values like 'Full-time' and 'FirstDegree'."
+        )
+    response: dict = {
+        "filters_applied": {"mode": mode, "level": level},
+        "results": rows,
+    }
+    if len(rows) == ROW_LIMIT:
+        response["note"] = (
+            f"Truncated at {ROW_LIMIT} rows — narrow with indicator, subject "
+            "or split filters."
+        )
+    return response
+
+
 @mcp.resource("data://dictionary")
 def data_dictionary() -> str:
     """What is in the database, at what grain, and what is deliberately absent."""
@@ -358,6 +479,19 @@ def data_dictionary() -> str:
         n_rows = con.sql("SELECT count(*) FROM nss").fetchone()[0]
         n_providers = con.sql("SELECT count(*) FROM provider").fetchone()[0]
         year = con.sql("SELECT max(survey_year) FROM nss").fetchone()[0]
+        try:
+            b3_rows = con.sql("SELECT count(*) FROM b3").fetchone()[0]
+            b3_release = con.sql("SELECT max(data_release) FROM b3").fetchone()[0]
+            b3_section = f"""
+## b3 (OfS student outcomes, release {b3_release}, OGL v3.0)
+{b3_rows:,} rows: Continuation, Completion and Progression rates per provider
+× mode × level × split (Overall, SubjectOfStudy by CAH code, and demographic
+splits such as Sex, Ethnicity, AgeOnCommencement). Years are pooled windows.
+NULL values with a supp_reason are OfS-suppressed, usually small numbers.
+NUMERIC_THRESHOLD is the regulatory minimum the OfS enforces (condition B3).
+"""
+        except duckdb.CatalogException:
+            b3_section = "\n## b3 — not built yet (`uvx uk-he-data-mcp build b3`)\n"
     finally:
         con.close()
     return f"""\
@@ -373,17 +507,20 @@ question.
 - Suppression: cuts with fewer than 10 respondents are not published.
 - Themes (e.g. "Theme 3: Assessment and feedback") aggregate their questions.
 
+{b3_section}
 ## provider
 UKPRN → official provider name, from NSS coverage ({n_providers} providers).
+
+## cah
+CAH subject code → subject name (joins B3 subject splits to readable names).
 
 ## Deliberately absent (open data does not publish it)
 - Application and offer volumes (UCAS does not release bulk open data).
 - Entry requirements, fees, league-table positions.
-- Anything at campus or course-instance grain; NSS subject cuts use CAH codes.
+- Anything at campus or course-instance grain; subject cuts use CAH codes.
 
 ## Roadmap
-OfS B3 student outcomes (continuation/completion/progression), DfE LEO
-graduate earnings, Discover Uni course catalogue.
+DfE LEO graduate earnings, Discover Uni course catalogue.
 """
 
 

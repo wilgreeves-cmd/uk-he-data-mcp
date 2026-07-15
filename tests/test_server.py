@@ -67,3 +67,34 @@ class TestDataDictionary:
         text = server.data_dictionary()
         assert "National Student Survey 2026" in text
         assert "3 providers" in text
+
+
+class TestB3Outcomes:
+    def test_overall_returns_all_three_indicators(self, db):
+        r = server.b3_outcomes(10000001)
+        indicators = {x["indicator"]: x["value_pct"] for x in r["results"]}
+        assert indicators == {
+            "Continuation": 94.0,
+            "Completion": 92.0,
+            "Progression": 78.0,
+        }
+        assert all(x["ofs_minimum_threshold_pct"] == 80.0 for x in r["results"])
+
+    def test_subject_filter_joins_cah_names(self, db):
+        r = server.b3_outcomes(10000001, subject="Law")
+        assert len(r["results"]) == 1
+        assert r["results"][0]["split"] == "Law"
+        assert r["results"][0]["value_pct"] == 95.5
+
+    def test_suppressed_row_keeps_reason(self, db):
+        r = server.b3_outcomes(10000001, subject="CAH02-01")
+        row = r["results"][0]
+        assert row["value_pct"] is None
+        assert row["supp_reason"] == "[low]"
+
+    def test_demographic_split(self, db):
+        r = server.b3_outcomes(10000001, split_type="AgeOnCommencement")
+        assert r["results"][0]["split"] == "AgeOnCommencement: Age31andOver"
+
+    def test_unknown_provider_message(self, db):
+        assert isinstance(server.b3_outcomes(99999999), str)

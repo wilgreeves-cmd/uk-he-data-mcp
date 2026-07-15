@@ -90,6 +90,87 @@ def download(url: str, dest: Path) -> Path:
     return dest
 
 
+B3_DOWNLOAD_PAGE = (
+    "https://www.officeforstudents.org.uk/data-and-analysis/"
+    "student-outcomes-data-dashboard/get-the-data/"
+)
+B3_URL_FALLBACK = (
+    "https://blobofsproduks.blob.core.windows.net/files/StudentOutcomesDashboard/"
+    "2025/UpdateFeb2026/student_outcomes_allProviders.zip"
+)
+
+
+def find_b3_url() -> str:
+    """Locate the current all-providers student-outcomes zip (first match on
+    the page is the latest release)."""
+    try:
+        page = httpx.get(B3_DOWNLOAD_PAGE, timeout=30, follow_redirects=True).text
+        match = re.search(r'https://[^"\s]+student_outcomes_allProviders\.zip', page)
+        if match:
+            return match.group(0)
+    except httpx.HTTPError:
+        pass
+    return B3_URL_FALLBACK
+
+
+def load_b3_csv(
+    con: duckdb.DuckDBPyConnection, csv_path: Path, release: str
+) -> None:
+    """Load the OfS B3 student-outcomes CSV into the `b3` table.
+
+    Numeric columns contain '[low]' suppression markers and thousands
+    separators, so everything is read as text and cast defensively —
+    suppressed values become NULL while SUPP_REASON keeps the reason.
+    """
+    con.execute("""
+        CREATE OR REPLACE TABLE b3 AS
+        SELECT
+            UKPRN_of_registering_provider AS UKPRN,
+            POPULATION_TYPE,
+            INDICATOR_NAME,
+            MODE,
+            LEVEL,
+            SPLIT_IND_TYPE,
+            SPLIT_IND,
+            YEAR,
+            SUPP_REASON,
+            TRY_CAST(INDICATOR_VALUE AS DOUBLE) AS INDICATOR_VALUE,
+            TRY_CAST(replace(DENOMINATOR, ',', '') AS DOUBLE) AS DENOMINATOR,
+            TRY_CAST(RESPONSE_RATE AS DOUBLE) AS RESPONSE_RATE,
+            TRY_CAST(NUMERIC_THRESHOLD AS DOUBLE) AS NUMERIC_THRESHOLD,
+            TRY_CAST(BENCHMARK_VALUE AS DOUBLE) AS BENCHMARK_VALUE,
+            TRY_CAST(DIFFERENCE AS DOUBLE) AS DIFFERENCE,
+            TRY_CAST(BELOW_BENCH AS DOUBLE) AS BELOW_BENCH,
+            TRY_CAST(ABOVE_BENCH AS DOUBLE) AS ABOVE_BENCH,
+            ? AS data_release
+        FROM read_csv(?, header=true, all_varchar=true)
+    """, [release, str(csv_path)])
+
+
+def build_b3(con: duckdb.DuckDBPyConnection, workdir: Path) -> None:
+    url = find_b3_url()
+    release_match = re.search(r"StudentOutcomesDashboard/([^/]+(?:/[^/]+)?)/[^/]+$", url)
+    release = release_match.group(1) if release_match else "unknown"
+    print(f"B3 student outcomes release {release}: {url}", file=sys.stderr)
+
+    zip_path = workdir / "b3_outcomes.zip"
+    download(url, zip_path)
+    print("  extracting…", file=sys.stderr)
+    with zipfile.ZipFile(zip_path) as zf:
+        csv_name = next(n for n in zf.namelist() if n.endswith(".csv"))
+        zf.extract(csv_name, workdir)
+    csv_path = workdir / csv_name
+
+    print("  loading into DuckDB…", file=sys.stderr)
+    load_b3_csv(con, csv_path, release)
+
+    zip_path.unlink(missing_ok=True)
+    csv_path.unlink(missing_ok=True)
+
+    n_rows = con.sql("SELECT count(*) FROM b3").fetchone()[0]
+    print(f"  b3: {n_rows:,} rows", file=sys.stderr)
+
+
 def load_nss_csv(
     con: duckdb.DuckDBPyConnection, csv_path: Path, year: str | int
 ) -> None:
@@ -109,6 +190,14 @@ def load_nss_csv(
         FROM nss
         WHERE UKPRN != 'UK'
         ORDER BY provider_name
+    """)
+
+    # CAH code → subject name, used to translate B3's subject codes.
+    con.execute("""
+        CREATE OR REPLACE TABLE cah AS
+        SELECT DISTINCT CAH_CODE AS cah_code, CAH_NAME AS cah_name
+        FROM nss
+        WHERE SUBJECT_LEVEL LIKE 'CAH%'
     """)
 
 
@@ -146,6 +235,8 @@ def build(sources: list[str] | None = None) -> None:
     try:
         if sources is None or "nss" in sources:
             build_nss(con, workdir)
+        if sources is None or "b3" in sources:
+            build_b3(con, workdir)
     finally:
         con.close()
     print(f"Database ready at {DB_PATH}", file=sys.stderr)
