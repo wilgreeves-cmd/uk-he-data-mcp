@@ -1,0 +1,82 @@
+# uk-he-data-mcp
+
+An [MCP](https://modelcontextprotocol.io) server that lets Claude (or any MCP
+client) query UK higher-education open data: National Student Survey results
+now, with student outcomes, graduate earnings and the course catalogue on the
+roadmap below.
+
+**Status: early, built in public.** The NSS 2026 release is queryable today.
+The interface may still change.
+
+## Why
+
+UK HE publishes a lot of good open data, and almost nobody can use it in
+conversation. The files are large, split across regulators, keyed on codes
+(UKPRN, CAH) that mean nothing to most people, and full of statistical
+conventions that are easy to get wrong — quoting an NSS score without its
+benchmark is the classic one. This server puts that data behind a small set of
+tools that carry those conventions with them, so an AI assistant can answer
+carefully instead of confidently.
+
+## Install
+
+```bash
+# one-off: build the local database (~330 MB download from the OfS, needs ~2 GB free during build)
+uvx uk-he-data-mcp build
+
+# then add the server to Claude Code
+claude mcp add uk-he-data -- uvx uk-he-data-mcp
+```
+
+Everything runs locally: the build downloads open data straight from the
+Office for Students and loads it into a DuckDB file on your machine. No keys,
+no accounts, nothing leaves your laptop.
+
+## Try asking
+
+- "How satisfied are Law students at Birmingham, and is that good for a
+  university with their intake?" — *uses the OfS benchmark, so the answer
+  compares like with like.*
+- "Which providers called Sheffield are in the data?" — *disambiguation via
+  UKPRN, the join key across every UK HE dataset.*
+- "Show me assessment-and-feedback scores for nursing at a small provider" —
+  *often returns nothing, and says why: cuts under 10 respondents are
+  suppressed by the OfS, which is an answer, not an error.*
+- "Which university gets the most applications for Computer Science?" — *the
+  server tells you this isn't answerable from open data (UCAS publishes no
+  bulk application volumes) rather than guessing from satisfaction scores.*
+
+That last behaviour is deliberate. Each tool description states what the data
+cannot answer, so the model declines honestly instead of inferring.
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `search_providers` | Partial-name lookup → official name + UKPRN |
+| `nss_scores` | NSS positivity vs OfS benchmark, filterable by subject (CAH), question/theme, population, mode and level |
+
+Plus a `data://dictionary` resource describing every table, its grain, and
+what is deliberately absent.
+
+## Roadmap
+
+1. **OfS B3 student outcomes** — continuation, completion, progression.
+2. **DfE LEO graduate earnings** — lower-quartile/median/upper-quartile at 1, 3
+   and 5 years after graduation, by subject.
+3. **Discover Uni course catalogue** — the full course census, crawled from
+   the public sitemap.
+4. A capped, read-only `run_sql` tool for questions the fixed tools don't
+   cover.
+
+## Data sources and licences
+
+| Source | Publisher | Licence |
+|---|---|---|
+| National Student Survey 2026 | Office for Students | [OGL v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/) |
+
+Contains public sector information licensed under the Open Government Licence
+v3.0. This project is not affiliated with or endorsed by the Office for
+Students or the Department for Education.
+
+Code is MIT licensed.
