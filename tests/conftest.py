@@ -109,6 +109,45 @@ def db(tmp_path, monkeypatch):
     ]
     ph = ", ".join("?" for _ in b3_rows[0])
     con.executemany(f"INSERT INTO b3 VALUES ({ph})", b3_rows)
+
+    con.execute(f"CREATE TABLE leo ({LEO_DDL})")
+    leo_rows = [
+        leo_row(UNI[0], UNI[1], "HEI", "Law", 5, 39400.0),
+        leo_row(UNI[0], UNI[1], "HEI", "Law", 1, 24100.0),
+        leo_row(UNI[0], UNI[1], "HEI", "Total", 5, 38700.0),
+        leo_row(UNI[0], UNI[1], "HEI", "Media studies", 5, None, supp="low"),
+        leo_row(UNI[0], UNI[1], "HEI", "Law", 5, 31000.0, tax_year="2020/2021"),
+        leo_row("Total", "Total", "HEI", "Law", 5, 32500.0, country="Total", region="Total"),
+        leo_row("Total", "Total", "HEI", "Law", 5, 33900.0, country="England", region="London"),
+        leo_row("Total", "Total", "FEC", "Law", 5, 28000.0, country="Total", region="Total"),
+        leo_row("Total", "Total", "HEI", "Total", 5, 31800.0, country="Total", region="Total"),
+    ]
+    lph = ", ".join("?" for _ in leo_rows[0])
+    con.executemany(f"INSERT INTO leo VALUES ({lph})", leo_rows)
     con.close()
     monkeypatch.setattr(server, "DB_PATH", path)
     return path
+
+
+LEO_DDL = """
+    tax_year VARCHAR, years_after_graduation INTEGER, UKPRN VARCHAR,
+    provider_name VARCHAR, provider_type VARCHAR,
+    provider_country_name VARCHAR, provider_region_name VARCHAR,
+    cah2_code VARCHAR, cah2_subject_name VARCHAR, grads INTEGER,
+    grads_earnings_include INTEGER, earnings_lq DOUBLE,
+    earnings_median DOUBLE, earnings_uq DOUBLE, supp_reason VARCHAR,
+    characteristic_type VARCHAR, characteristic_value VARCHAR,
+    data_release VARCHAR
+"""
+
+
+def leo_row(ukprn, name, ptype, subject, yag, median, tax_year="2022/2023",
+            country="England", region="West Midlands", supp=None):
+    return (
+        tax_year, yag, ukprn, name, ptype, country, region,
+        "CAH16", subject, 100, 80,
+        None if median is None else median - 5000.0,
+        median,
+        None if median is None else median + 8000.0,
+        supp, "All graduates", "All graduates", "test-release",
+    )

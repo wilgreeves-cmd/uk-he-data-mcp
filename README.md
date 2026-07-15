@@ -42,6 +42,9 @@ anything else you discuss with it.
   each judged against its own benchmark rather than raw score vs raw score.*
 - "Do mature students complete their degrees at Birmingham?" — *B3 outcomes
   split by age on commencement, against the OfS regulatory threshold.*
+- "What do Law graduates actually earn five years on?" — *LEO quartiles, with
+  the caveats stated: pre-tax, employment-matched, and emphatically not
+  causal.*
 - "Show me assessment-and-feedback scores for nursing at a small provider" —
   *often returns nothing, and says why: cuts under 10 respondents are
   suppressed by the OfS, which is an answer, not an error.*
@@ -60,17 +63,16 @@ cannot answer, so the model declines honestly instead of inferring.
 | `nss_scores` | NSS positivity vs OfS benchmark and UK sector average, filterable by subject (CAH), question/theme, population, mode and level |
 | `compare_providers` | Two or more providers side by side, each judged against its own benchmark |
 | `b3_outcomes` | Continuation, completion and progression rates vs OfS benchmarks and regulatory thresholds, by subject or demographic split |
+| `leo_earnings` | Graduate earnings (LQ/median/UQ) at 1, 3 and 5 years, by subject, with the UK figure for context |
 
 Plus a `data://dictionary` resource describing every table, its grain, and
 what is deliberately absent.
 
 ## Roadmap
 
-1. **DfE LEO graduate earnings** — lower-quartile/median/upper-quartile at 1, 3
-   and 5 years after graduation, by subject.
-2. **Discover Uni course catalogue** — the full course census, crawled from
+1. **Discover Uni course catalogue** — the full course census, crawled from
    the public sitemap.
-3. A capped, read-only `run_sql` tool for questions the fixed tools don't
+2. A capped, read-only `run_sql` tool for questions the fixed tools don't
    cover.
 
 ## Data sources and licences
@@ -79,6 +81,7 @@ what is deliberately absent.
 |---|---|---|
 | National Student Survey 2026 | Office for Students | [OGL v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/) |
 | Student outcomes (B3) Feb 2026 | Office for Students | OGL v3.0 |
+| LEO graduate earnings 2022/23 | Department for Education | OGL v3.0 |
 
 Contains public sector information licensed under the Open Government Licence
 v3.0. This project is not affiliated with or endorsed by the Office for

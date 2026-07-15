@@ -469,6 +469,127 @@ def b3_outcomes(
     return response
 
 
+@mcp.tool()
+def leo_earnings(
+    ukprn: int,
+    subject: str | None = None,
+    years_after: int | None = None,
+    tax_year: str | None = None,
+    characteristic_type: str = "All graduates",
+    characteristic_value: str | None = None,
+) -> dict | str:
+    """Graduate earnings (DfE Longitudinal Education Outcomes) for one provider.
+
+    Returns lower-quartile, median and upper-quartile annualised earnings at
+    1, 3 and 5 years after graduation, by CAH2 subject, with the UK-wide
+    figure on the same cut for context. Always quote the median with its
+    quartiles — the spread is usually the story — and say how many graduates
+    the figure is based on.
+
+    Args:
+        ukprn: Provider id from search_providers.
+        subject: Optional CAH2 subject name filter, e.g. "Law", "Computing"
+            (partial match). Omit for all subjects.
+        years_after: 1, 3 or 5 (years after graduation). Omit for all three.
+        tax_year: e.g. "2022/2023". Omit for the latest available.
+        characteristic_type: "All graduates" (default), or a split:
+            "sex", "ethnicity", "POLAR4", "prior_attainment_code".
+        characteristic_value: Value within the split, e.g. "F", "M".
+
+    Honest limits, worth repeating to the user: these are pre-tax earnings of
+    UK graduates in sustained employment whose records matched tax data —
+    the self-employed abroad, or those out of work, aren't in the medians.
+    Earnings reflect where graduates live and work (London weighting is
+    real), and nothing here is causal: a subject's high earnings may be who
+    it admits, not what it teaches. No figures on application volumes,
+    satisfaction or dropout — other tools cover the latter two.
+    """
+    con = _connect()
+    if con is None:
+        return NO_DB_MESSAGE
+    try:
+        try:
+            if tax_year is None:
+                tax_year = con.sql("SELECT max(tax_year) FROM leo").fetchone()[0]
+        except duckdb.CatalogException:
+            return (
+                "The earnings data hasn't been built yet — run "
+                "`uvx uk-he-data-mcp build leo` (one-off, ~850 MB download)."
+            )
+        conditions = [
+            "l.UKPRN = ?",
+            "l.tax_year = ?",
+            "l.characteristic_type = ?",
+        ]
+        params: list = [str(ukprn), tax_year, characteristic_type]
+        if characteristic_value:
+            conditions.append("l.characteristic_value ILIKE ?")
+            params.append(characteristic_value)
+        if subject:
+            conditions.append("l.cah2_subject_name ILIKE '%' || ? || '%'")
+            params.append(subject)
+        else:
+            conditions.append("l.cah2_subject_name = 'Total'")
+        if years_after:
+            conditions.append("l.years_after_graduation = ?")
+            params.append(years_after)
+
+        result = con.execute(
+            f"""
+            SELECT
+                l.provider_name AS provider,
+                l.tax_year,
+                l.cah2_subject_name AS subject,
+                l.years_after_graduation,
+                l.earnings_lq,
+                l.earnings_median,
+                l.earnings_uq,
+                l.grads_earnings_include AS graduates_in_figure,
+                l.supp_reason,
+                l.characteristic_value,
+                (
+                    SELECT s.earnings_median FROM leo s
+                    WHERE s.UKPRN = 'Total'
+                      AND s.provider_type = l.provider_type
+                      AND s.provider_country_name = 'Total'
+                      AND s.provider_region_name = 'Total'
+                      AND s.tax_year = l.tax_year
+                      AND s.cah2_subject_name = l.cah2_subject_name
+                      AND s.years_after_graduation = l.years_after_graduation
+                      AND s.characteristic_type = l.characteristic_type
+                      AND s.characteristic_value = l.characteristic_value
+                ) AS uk_median
+            FROM leo l
+            WHERE {" AND ".join(conditions)}
+            ORDER BY subject, years_after_graduation
+            LIMIT {ROW_LIMIT}
+            """,
+            params,
+        )
+        rows = _rows(result)
+    finally:
+        con.close()
+    if not rows:
+        return (
+            "No LEO rows for that combination. Small cohorts are suppressed, "
+            "and subject cuts use CAH2 names — try search terms like 'Law' or "
+            "'Computing', or omit the subject for whole-provider figures."
+        )
+    response: dict = {
+        "filters_applied": {
+            "tax_year": tax_year,
+            "characteristic_type": characteristic_type,
+        },
+        "results": rows,
+    }
+    if len(rows) == ROW_LIMIT:
+        response["note"] = (
+            f"Truncated at {ROW_LIMIT} rows — narrow with subject or "
+            "years_after."
+        )
+    return response
+
+
 @mcp.resource("data://dictionary")
 def data_dictionary() -> str:
     """What is in the database, at what grain, and what is deliberately absent."""
@@ -492,6 +613,19 @@ NUMERIC_THRESHOLD is the regulatory minimum the OfS enforces (condition B3).
 """
         except duckdb.CatalogException:
             b3_section = "\n## b3 — not built yet (`uvx uk-he-data-mcp build b3`)\n"
+        try:
+            leo_rows = con.sql("SELECT count(*) FROM leo").fetchone()[0]
+            leo_year = con.sql("SELECT max(tax_year) FROM leo").fetchone()[0]
+            leo_section = f"""
+## leo (DfE Longitudinal Education Outcomes, latest tax year {leo_year}, OGL v3.0)
+{leo_rows:,} rows: pre-tax annualised earnings (LQ/median/UQ) of matched UK
+graduates in sustained employment, per provider × CAH2 subject × 1/3/5 years
+after graduation × tax year × characteristic (All graduates, sex, ethnicity,
+POLAR4, prior attainment). Rows with UKPRN = 'Total' are the UK aggregate.
+Not causal, not cost-of-living adjusted, excludes unmatched/self-employed-only.
+"""
+        except duckdb.CatalogException:
+            leo_section = "\n## leo — not built yet (`uvx uk-he-data-mcp build leo`)\n"
     finally:
         con.close()
     return f"""\
@@ -507,7 +641,7 @@ question.
 - Suppression: cuts with fewer than 10 respondents are not published.
 - Themes (e.g. "Theme 3: Assessment and feedback") aggregate their questions.
 
-{b3_section}
+{b3_section}{leo_section}
 ## provider
 UKPRN → official provider name, from NSS coverage ({n_providers} providers).
 

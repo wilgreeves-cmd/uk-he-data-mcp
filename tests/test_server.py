@@ -98,3 +98,38 @@ class TestB3Outcomes:
 
     def test_unknown_provider_message(self, db):
         assert isinstance(server.b3_outcomes(99999999), str)
+
+
+class TestLeoEarnings:
+    def test_subject_earnings_with_uk_comparator(self, db):
+        r = server.leo_earnings(10000001, subject="Law")
+        by_yag = {x["years_after_graduation"]: x for x in r["results"]}
+        assert by_yag[5]["earnings_median"] == 39400.0
+        assert by_yag[5]["uk_median"] == 32500.0
+        assert by_yag[5]["earnings_lq"] < by_yag[5]["earnings_uq"]
+
+    def test_defaults_to_latest_tax_year(self, db):
+        r = server.leo_earnings(10000001, subject="Law", years_after=5)
+        assert len(r["results"]) == 1
+        assert r["results"][0]["tax_year"] == "2022/2023"
+
+    def test_provider_level_uses_total_subject(self, db):
+        r = server.leo_earnings(10000001)
+        assert len(r["results"]) == 1
+        assert r["results"][0]["earnings_median"] == 38700.0
+        assert r["results"][0]["uk_median"] == 31800.0
+
+    def test_uk_comparator_matches_provider_type_and_all_uk_row(self, db):
+        # The fixture has FEC and London HEI Total rows lying in wait;
+        # the comparator must pick the all-UK HEI row only.
+        r = server.leo_earnings(10000001, subject="Law", years_after=5)
+        assert r["results"][0]["uk_median"] == 32500.0
+
+    def test_suppressed_subject_keeps_reason(self, db):
+        r = server.leo_earnings(10000001, subject="Media")
+        row = r["results"][0]
+        assert row["earnings_median"] is None
+        assert row["supp_reason"] == "low"
+
+    def test_unknown_provider_message(self, db):
+        assert isinstance(server.leo_earnings(99999999), str)

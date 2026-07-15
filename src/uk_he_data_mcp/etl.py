@@ -171,6 +171,95 @@ def build_b3(con: duckdb.DuckDBPyConnection, workdir: Path) -> None:
     print(f"  b3: {n_rows:,} rows", file=sys.stderr)
 
 
+LEO_PUBLICATION_PAGE = (
+    "https://explore-education-statistics.service.gov.uk/find-statistics/"
+    "leo-graduate-outcomes-provider-level-data"
+)
+LEO_RELEASE_ID_FALLBACK = "a13c6267-1527-4761-bf8e-3566d8d26629"  # 2022/23
+EES_FILES_API = (
+    "https://content.explore-education-statistics.service.gov.uk/api/releases/{}/files"
+)
+
+
+def find_leo_release_id() -> str:
+    """Locate the current LEO release id in the publication page payload."""
+    try:
+        page = httpx.get(LEO_PUBLICATION_PAGE, timeout=30, follow_redirects=True).text
+        match = re.search(r'"releaseVersionId":"([0-9a-f-]{36})"', page)
+        if match:
+            return match.group(1)
+    except httpx.HTTPError:
+        pass
+    return LEO_RELEASE_ID_FALLBACK
+
+
+def load_leo_csv(
+    con: duckdb.DuckDBPyConnection, csv_path: Path, release: str
+) -> None:
+    """Load the LEO provider-level CSV into the `leo` table.
+
+    Earnings columns hold 'low'/'x' suppression markers, so they are cast
+    defensively; the marker is kept in supp_reason. Rows with ukprn='Total'
+    are the sector-wide aggregate.
+    """
+    con.execute("""
+        CREATE OR REPLACE TABLE leo AS
+        SELECT
+            tax_year,
+            TRY_CAST(YAG AS INTEGER) AS years_after_graduation,
+            ukprn AS UKPRN,
+            provider_name,
+            provider_type,
+            provider_country_name,
+            provider_region_name,
+            cah2_code,
+            cah2_subject_name,
+            TRY_CAST(grads AS INTEGER) AS grads,
+            TRY_CAST(grads_earnings_include AS INTEGER) AS grads_earnings_include,
+            TRY_CAST(earnings_LQ AS DOUBLE) AS earnings_lq,
+            TRY_CAST(earnings_median AS DOUBLE) AS earnings_median,
+            TRY_CAST(earnings_UQ AS DOUBLE) AS earnings_uq,
+            CASE WHEN TRY_CAST(earnings_median AS DOUBLE) IS NULL
+                 THEN nullif(earnings_median, '') END AS supp_reason,
+            characteristic_type,
+            characteristic_value,
+            ? AS data_release
+        FROM read_csv(?, header=true, all_varchar=true)
+    """, [release, str(csv_path)])
+
+
+def build_leo(con: duckdb.DuckDBPyConnection, workdir: Path) -> None:
+    release_id = find_leo_release_id()
+    url = EES_FILES_API.format(release_id)
+    print(f"LEO release {release_id}: {url}", file=sys.stderr)
+
+    zip_path = workdir / "leo_all_files.zip"
+    download(url, zip_path)
+    print("  extracting…", file=sys.stderr)
+    with zipfile.ZipFile(zip_path) as zf:
+        inner_name = next(
+            n for n in zf.namelist() if n.endswith("underlying_data.zip")
+        )
+        zf.extract(inner_name, workdir)
+    inner_path = workdir / inner_name
+    with zipfile.ZipFile(inner_path) as zf:
+        csv_name = next(
+            n for n in zf.namelist() if n.startswith("provider_data")
+        )
+        zf.extract(csv_name, workdir)
+    csv_path = workdir / csv_name
+
+    print("  loading into DuckDB…", file=sys.stderr)
+    load_leo_csv(con, csv_path, release_id)
+
+    zip_path.unlink(missing_ok=True)
+    inner_path.unlink(missing_ok=True)
+    csv_path.unlink(missing_ok=True)
+
+    n_rows = con.sql("SELECT count(*) FROM leo").fetchone()[0]
+    print(f"  leo: {n_rows:,} rows", file=sys.stderr)
+
+
 def load_nss_csv(
     con: duckdb.DuckDBPyConnection, csv_path: Path, year: str | int
 ) -> None:
@@ -237,6 +326,8 @@ def build(sources: list[str] | None = None) -> None:
             build_nss(con, workdir)
         if sources is None or "b3" in sources:
             build_b3(con, workdir)
+        if sources is None or "leo" in sources:
+            build_leo(con, workdir)
     finally:
         con.close()
     print(f"Database ready at {DB_PATH}", file=sys.stderr)
