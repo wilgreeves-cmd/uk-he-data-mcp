@@ -21,12 +21,14 @@ carefully instead of confidently.
 ## Install
 
 ```bash
-# one-off: build the local database (~330 MB download from the OfS, needs ~2 GB free during build)
-uvx uk-he-data-mcp build
+# one-off: build the local database (downloads open data from the OfS and DfE)
+uvx --from git+https://github.com/wilgreeves-cmd/uk-he-data-mcp uk-he-data-mcp build
 
 # then add the server to Claude Code
-claude mcp add uk-he-data -- uvx uk-he-data-mcp
+claude mcp add uk-he-data -- uvx --from git+https://github.com/wilgreeves-cmd/uk-he-data-mcp uk-he-data-mcp
 ```
+
+(PyPI release is coming, which shortens both commands to plain `uvx uk-he-data-mcp`.)
 
 The build downloads open data straight from the Office for Students and loads
 it into a DuckDB file on your machine — no keys, no accounts. Queries run
