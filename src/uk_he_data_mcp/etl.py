@@ -90,6 +90,28 @@ def download(url: str, dest: Path) -> Path:
     return dest
 
 
+def load_nss_csv(
+    con: duckdb.DuckDBPyConnection, csv_path: Path, year: str | int
+) -> None:
+    """Load a full-data NSS CSV into the `nss` and `provider` tables."""
+    cols = ", ".join(NSS_KEEP_COLUMNS)
+    # UKPRN must be read as text: sector-wide aggregate rows use 'UK' in place
+    # of a numeric provider id, and we keep them (they are the UK average).
+    con.execute(f"""
+        CREATE OR REPLACE TABLE nss AS
+        SELECT {cols}, {year} AS survey_year
+        FROM read_csv(?, header=true, types={{'UKPRN': 'VARCHAR'}})
+    """, [str(csv_path)])
+
+    con.execute("""
+        CREATE OR REPLACE TABLE provider AS
+        SELECT DISTINCT UKPRN AS ukprn, PROVIDER_NAME AS provider_name
+        FROM nss
+        WHERE UKPRN != 'UK'
+        ORDER BY provider_name
+    """)
+
+
 def build_nss(con: duckdb.DuckDBPyConnection, workdir: Path) -> None:
     url = find_nss_fulldata_url()
     year_match = re.search(r"NSS(\d{4})_fulldata", url)
@@ -107,22 +129,7 @@ def build_nss(con: duckdb.DuckDBPyConnection, workdir: Path) -> None:
         csv_path = workdir / csv_name
 
     print("  loading into DuckDB…", file=sys.stderr)
-    cols = ", ".join(NSS_KEEP_COLUMNS)
-    # UKPRN must be read as text: sector-wide aggregate rows use 'UK' in place
-    # of a numeric provider id, and we keep them (they are the UK average).
-    con.execute(f"""
-        CREATE OR REPLACE TABLE nss AS
-        SELECT {cols}, {year} AS survey_year
-        FROM read_csv(?, header=true, types={{'UKPRN': 'VARCHAR'}})
-    """, [str(csv_path)])
-
-    con.execute("""
-        CREATE OR REPLACE TABLE provider AS
-        SELECT DISTINCT UKPRN AS ukprn, PROVIDER_NAME AS provider_name
-        FROM nss
-        WHERE UKPRN != 'UK'
-        ORDER BY provider_name
-    """)
+    load_nss_csv(con, csv_path, year)
 
     zip_path.unlink(missing_ok=True)
     csv_path.unlink(missing_ok=True)

@@ -1,0 +1,82 @@
+"""Fixture database: a handful of hand-written rows shaped like the real NSS
+full-data extract, including the quirks that have actually bitten (sector
+rows with UKPRN='UK', the same subject at three CAH levels)."""
+
+import duckdb
+import pytest
+
+import uk_he_data_mcp.server as server
+
+COLUMNS = (
+    "POPULATION, UKPRN, PROVIDER_NAME, MODE_OF_STUDY, LEVEL_OF_STUDY, "
+    "SUBJECT_LEVEL, CAH_CODE, CAH_NAME, QUESTION_NUMBER, NUMBER_RESPONSES, "
+    "NUMBER_POPULATION, SUPPRESSION_REASON, POSITIVITY_MEASURE, BENCHMARK, "
+    "DIFFERENCE, MATERIALLY_BELOW_BENCH, INLINE_WITH_BENCH, "
+    "MATERIALLY_ABOVE_BENCH, PUB_RESPONSE_HEADCOUNT, PUB_RESPRATE, survey_year"
+)
+
+UNI = ("10000001", "The University of Testshire")
+COLLEGE = ("10000002", "Testshire College")
+UCL = ("10000003", "University College London")
+
+
+def _row(
+    ukprn,
+    name,
+    subject_level,
+    cah_name,
+    question,
+    positivity,
+    benchmark=80.0,
+    above=0,
+    below=0,
+):
+    return (
+        "Registered", ukprn, name, "All modes", "First degree",
+        subject_level, "CAH-X", cah_name, question, 100.0,
+        120.0, "", positivity, benchmark,
+        positivity - benchmark, below, 1 - above - below,
+        above, 100, 83.0, 2026,
+    )
+
+
+@pytest.fixture()
+def db(tmp_path, monkeypatch):
+    path = tmp_path / "test.duckdb"
+    con = duckdb.connect(str(path))
+    rows = [
+        # Law published at all three CAH levels — nss_scores must return one.
+        _row(*UNI, "CAH1", "Law and legal studies", "Theme 1: Teaching on my course", 92.0),
+        _row(*UNI, "CAH2", "Law", "Theme 1: Teaching on my course", 91.0, above=1),
+        _row(*UNI, "CAH3", "Law by area", "Theme 1: Teaching on my course", 90.0),
+        # Provider-level cut.
+        _row(*UNI, "All subjects", "NA", "Theme 1: Teaching on my course", 88.0),
+        _row(*COLLEGE, "All subjects", "NA", "Theme 1: Teaching on my course", 75.0, below=1),
+        _row(*UCL, "All subjects", "NA", "Theme 1: Teaching on my course", 86.0),
+        _row(*UCL, "CAH2", "Law", "Theme 1: Teaching on my course", 85.0),
+        # Sector aggregate rows (UKPRN is the string 'UK').
+        _row("UK", "UK", "CAH2", "Law", "Theme 1: Teaching on my course", 84.5),
+        _row("UK", "UK", "All subjects", "NA", "Theme 1: Teaching on my course", 82.0),
+    ]
+    placeholders = ", ".join("?" for _ in rows[0])
+    columns_ddl = """
+        POPULATION VARCHAR, UKPRN VARCHAR, PROVIDER_NAME VARCHAR,
+        MODE_OF_STUDY VARCHAR, LEVEL_OF_STUDY VARCHAR, SUBJECT_LEVEL VARCHAR,
+        CAH_CODE VARCHAR, CAH_NAME VARCHAR, QUESTION_NUMBER VARCHAR,
+        NUMBER_RESPONSES DOUBLE, NUMBER_POPULATION DOUBLE,
+        SUPPRESSION_REASON VARCHAR, POSITIVITY_MEASURE DOUBLE,
+        BENCHMARK DOUBLE, DIFFERENCE DOUBLE, MATERIALLY_BELOW_BENCH INTEGER,
+        INLINE_WITH_BENCH INTEGER, MATERIALLY_ABOVE_BENCH INTEGER,
+        PUB_RESPONSE_HEADCOUNT INTEGER, PUB_RESPRATE DOUBLE,
+        survey_year INTEGER
+    """
+    con.execute(f"CREATE TABLE nss ({columns_ddl})")
+    con.executemany(f"INSERT INTO nss VALUES ({placeholders})", rows)
+    con.execute("""
+        CREATE TABLE provider AS
+        SELECT DISTINCT UKPRN AS ukprn, PROVIDER_NAME AS provider_name
+        FROM nss WHERE UKPRN != 'UK' ORDER BY provider_name
+    """)
+    con.close()
+    monkeypatch.setattr(server, "DB_PATH", path)
+    return path

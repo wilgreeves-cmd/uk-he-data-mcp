@@ -1,0 +1,69 @@
+import uk_he_data_mcp.server as server
+
+
+class TestSearchProviders:
+    def test_alias_resolves(self, db):
+        matches = server.search_providers("UCL")
+        assert matches[0]["provider_name"] == "University College London"
+
+    def test_uni_suffix_stripped_and_university_ranked_first(self, db):
+        matches = server.search_providers("Testshire Uni")
+        names = [m["provider_name"] for m in matches]
+        assert names[0] == "The University of Testshire"
+        assert "Testshire College" in names
+
+    def test_no_match_is_a_helpful_message(self, db):
+        assert isinstance(server.search_providers("zzzz"), str)
+
+
+class TestNssScores:
+    def test_subject_query_returns_one_cah_level(self, db):
+        r = server.nss_scores(10000001, subject="Law")
+        assert len(r["results"]) == 1
+        assert r["results"][0]["positivity_pct"] == 91.0
+
+    def test_provider_level_uses_all_subjects_cut(self, db):
+        r = server.nss_scores(10000001)
+        assert len(r["results"]) == 1
+        assert r["results"][0]["positivity_pct"] == 88.0
+
+    def test_sector_average_attached(self, db):
+        r = server.nss_scores(10000001, subject="Law")
+        assert r["results"][0]["sector_avg_pct"] == 84.5
+        r = server.nss_scores(10000001)
+        assert r["results"][0]["sector_avg_pct"] == 82.0
+
+    def test_benchmark_position_labelled(self, db):
+        r = server.nss_scores(10000001, subject="Law")
+        assert r["results"][0]["vs_benchmark"] == "above benchmark"
+
+    def test_unknown_provider_gets_suppression_message(self, db):
+        assert server.nss_scores(99999999) == server.SUPPRESSED_MESSAGE
+
+
+class TestCompareProviders:
+    def test_side_by_side_with_sector_context(self, db):
+        r = server.compare_providers([10000001, 10000003], subject="Law")
+        assert len(r["comparison"]) == 1
+        entry = r["comparison"][0]
+        assert entry["sector_avg_pct"] == 84.5
+        providers = {p["provider"]: p["positivity_pct"] for p in entry["providers"]}
+        assert providers == {
+            "The University of Testshire": 91.0,
+            "University College London": 85.0,
+        }
+
+    def test_single_ukprn_rejected(self, db):
+        assert isinstance(server.compare_providers([10000001]), str)
+
+    def test_missing_provider_left_absent_not_invented(self, db):
+        r = server.compare_providers([10000001, 10000002], subject="Law")
+        names = [p["provider"] for p in r["comparison"][0]["providers"]]
+        assert names == ["The University of Testshire"]
+
+
+class TestDataDictionary:
+    def test_reflects_actual_database(self, db):
+        text = server.data_dictionary()
+        assert "National Student Survey 2026" in text
+        assert "3 providers" in text

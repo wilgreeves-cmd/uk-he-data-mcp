@@ -28,17 +28,18 @@ uvx uk-he-data-mcp build
 claude mcp add uk-he-data -- uvx uk-he-data-mcp
 ```
 
-Everything runs locally: the build downloads open data straight from the
-Office for Students and loads it into a DuckDB file on your machine. No keys,
-no accounts, nothing leaves your laptop.
+The build downloads open data straight from the Office for Students and loads
+it into a DuckDB file on your machine — no keys, no accounts. Queries run
+locally; tool results then enter your AI assistant's conversation context like
+anything else you discuss with it.
 
 ## Try asking
 
 - "How satisfied are Law students at Birmingham, and is that good for a
   university with their intake?" — *uses the OfS benchmark, so the answer
   compares like with like.*
-- "Which providers called Sheffield are in the data?" — *disambiguation via
-  UKPRN, the join key across every UK HE dataset.*
+- "Compare Sheffield and Sheffield Hallam for Computing" — *side by side,
+  each judged against its own benchmark rather than raw score vs raw score.*
 - "Show me assessment-and-feedback scores for nursing at a small provider" —
   *often returns nothing, and says why: cuts under 10 respondents are
   suppressed by the OfS, which is an answer, not an error.*
@@ -53,8 +54,9 @@ cannot answer, so the model declines honestly instead of inferring.
 
 | Tool | What it does |
 |---|---|
-| `search_providers` | Partial-name lookup → official name + UKPRN |
-| `nss_scores` | NSS positivity vs OfS benchmark, filterable by subject (CAH), question/theme, population, mode and level |
+| `search_providers` | Name, nickname or fragment → official name + UKPRN ("UCL" and "Sheffield Uni" both work) |
+| `nss_scores` | NSS positivity vs OfS benchmark and UK sector average, filterable by subject (CAH), question/theme, population, mode and level |
+| `compare_providers` | Two or more providers side by side, each judged against its own benchmark |
 
 Plus a `data://dictionary` resource describing every table, its grain, and
 what is deliberately absent.
