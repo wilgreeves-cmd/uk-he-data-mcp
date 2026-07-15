@@ -1,12 +1,13 @@
 # uk-he-data-mcp
 
 An [MCP](https://modelcontextprotocol.io) server that lets Claude (or any MCP
-client) query UK higher-education open data: National Student Survey results
-now, with student outcomes, graduate earnings and the course catalogue on the
-roadmap below.
+client) query UK higher-education open data: National Student Survey
+satisfaction, OfS student outcomes (continuation, completion, progression)
+and LEO graduate earnings, every figure paired with the benchmark the
+regulator intends it to be read against.
 
-**Status: early, built in public.** The NSS 2026 release is queryable today.
-The interface may still change.
+**Status: built in public, moving fast.** All three data sources are
+queryable; the interface may still change before the first tagged release.
 
 ## Why
 
@@ -66,16 +67,19 @@ cannot answer, so the model declines honestly instead of inferring.
 | `compare_providers` | Two or more providers side by side, each judged against its own benchmark |
 | `b3_outcomes` | Continuation, completion and progression rates vs OfS benchmarks and regulatory thresholds, by subject or demographic split |
 | `leo_earnings` | Graduate earnings (LQ/median/UQ) at 1, 3 and 5 years, by subject, with the UK figure for context |
+| `run_sql` | Read-only SELECT against the underlying DuckDB, capped at 100 rows, for anything the fixed tools don't cover |
 
 Plus a `data://dictionary` resource describing every table, its grain, and
-what is deliberately absent.
+what is deliberately absent, and two MCP prompts — `provider_health_check`
+and `subject_shortlist` — that walk a client through the tools in the right
+order with the statistical conventions attached.
 
 ## Roadmap
 
 1. **Discover Uni course catalogue** — the full course census, crawled from
    the public sitemap.
-2. A capped, read-only `run_sql` tool for questions the fixed tools don't
-   cover.
+2. Prebuilt database download, so the one-off build takes seconds rather
+   than minutes.
 
 ## Data sources and licences
 

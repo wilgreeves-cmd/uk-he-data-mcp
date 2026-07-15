@@ -133,3 +133,33 @@ class TestLeoEarnings:
 
     def test_unknown_provider_message(self, db):
         assert isinstance(server.leo_earnings(99999999), str)
+
+
+class TestRunSql:
+    def test_select_works_and_returns_rows(self, db):
+        r = server.run_sql("SELECT provider_name FROM provider ORDER BY 1")
+        assert r["row_count"] == 3
+        assert r["results"][0]["provider_name"] == "Testshire College"
+
+    def test_with_cte_allowed(self, db):
+        r = server.run_sql(
+            "WITH t AS (SELECT count(*) AS n FROM nss) SELECT n FROM t"
+        )
+        assert r["results"][0]["n"] == 9
+
+    def test_writes_rejected(self, db):
+        assert isinstance(server.run_sql("DELETE FROM nss"), str)
+        assert isinstance(server.run_sql("UPDATE nss SET UKPRN='x'"), str)
+
+    def test_file_functions_blocked(self, db):
+        out = server.run_sql("SELECT * FROM read_csv('/etc/passwd')")
+        assert isinstance(out, str) and "read_csv" in out
+
+    def test_multiple_statements_rejected(self, db):
+        assert isinstance(
+            server.run_sql("SELECT 1; SELECT 2"), str
+        )
+
+    def test_sql_error_returned_as_message(self, db):
+        out = server.run_sql("SELECT nonexistent_column FROM provider")
+        assert isinstance(out, str) and out.startswith("SQL error")

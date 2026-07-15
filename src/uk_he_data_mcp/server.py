@@ -590,6 +590,93 @@ def leo_earnings(
     return response
 
 
+SQL_BLOCKED_KEYWORDS = (
+    "attach", "copy", "export", "install", "load", "read_csv", "read_json",
+    "read_parquet", "read_text", "read_blob", "glob", "getenv", "pragma",
+)
+
+
+@mcp.tool()
+def run_sql(query: str) -> dict | str:
+    """Run a read-only SQL query against the database, for questions the
+    fixed tools don't cover.
+
+    DuckDB syntax. Tables: `nss` (survey results), `b3` (student outcomes),
+    `leo` (graduate earnings), `provider` (UKPRN → name), `cah` (subject
+    code → name). Read the data://dictionary resource for grains and
+    conventions before writing SQL — the suppression and benchmark rules
+    apply here too, and it is on you to honour them in what you report.
+
+    One SELECT (or WITH…SELECT) statement per call; results cap at 100 rows.
+    The connection is read-only and file/extension functions are blocked, so
+    this can inspect the database and nothing else.
+    """
+    con = _connect()
+    if con is None:
+        return NO_DB_MESSAGE
+    stripped = query.strip().rstrip(";").strip()
+    if ";" in stripped:
+        return "One statement per call — remove the extra semicolons."
+    first_word = stripped.split(None, 1)[0].lower() if stripped else ""
+    if first_word not in ("select", "with", "describe", "show"):
+        return "Read-only: start with SELECT, WITH, DESCRIBE or SHOW."
+    lowered = stripped.lower()
+    for keyword in SQL_BLOCKED_KEYWORDS:
+        if keyword in lowered:
+            return f"Blocked keyword {keyword!r} — this tool only reads the uk-he-data tables."
+    try:
+        result = con.execute(stripped)
+        columns = [d[0] for d in result.description]
+        fetched = result.fetchmany(101)
+    except duckdb.Error as exc:
+        return f"SQL error: {exc}"
+    finally:
+        con.close()
+    rows = [dict(zip(columns, row)) for row in fetched[:100]]
+    response: dict = {"row_count": len(rows), "results": rows}
+    if len(fetched) > 100:
+        response["note"] = "Truncated at 100 rows — aggregate or filter further."
+    return response
+
+
+@mcp.prompt()
+def provider_health_check(provider: str) -> str:
+    """Full open-data picture of one provider: satisfaction, outcomes, earnings."""
+    return f"""Build a rounded, honest picture of {provider} from the uk-he-data tools:
+
+1. search_providers("{provider}") — confirm the provider and note its UKPRN.
+   If several match, ask me which one before continuing.
+2. nss_scores(ukprn) — the seven NSS themes. Quote each score WITH its
+   benchmark and the sector average; only call something strong or weak when
+   it is materially above or below benchmark.
+3. b3_outcomes(ukprn) — continuation, completion, progression vs benchmark
+   and the OfS minimum threshold. Flag anything below the threshold clearly.
+4. leo_earnings(ukprn) — median earnings at 1/3/5 years with quartiles, vs
+   the UK figure. Say plainly that earnings are not causal and reflect
+   subject mix and region.
+5. Close with two or three sentences of overall reading: where this provider
+   genuinely outperforms its benchmarks, where it lags, and what the data
+   cannot tell us (applications, entry standards, teaching quality per se).
+   Report any suppressed figures as suppressed, never estimated."""
+
+
+@mcp.prompt()
+def subject_shortlist(subject: str, providers: str) -> str:
+    """Compare a shortlist of providers for one subject, benchmarks first."""
+    return f"""I'm weighing up {providers} for {subject}. Using the uk-he-data tools:
+
+1. search_providers for each name — confirm UKPRNs.
+2. compare_providers([ukprns], subject="{subject}") — NSS themes side by side.
+   Judge each against ITS OWN benchmark, not raw score vs raw score.
+3. b3_outcomes(ukprn, subject="{subject}") for each — continuation and
+   progression matter most for a course choice.
+4. leo_earnings(ukprn, subject="{subject}") for each — medians with quartiles,
+   vs the UK figure, with the non-causality caveat.
+5. Summarise as a short table plus three sentences: who beats their
+   benchmarks where, any suppressed data (say so), and remind me what open
+   data can't settle — entry requirements, campus life, application odds."""
+
+
 @mcp.resource("data://dictionary")
 def data_dictionary() -> str:
     """What is in the database, at what grain, and what is deliberately absent."""
